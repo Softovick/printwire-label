@@ -1,25 +1,30 @@
 package main
 
 import (
-	"image"
 	"strings"
 	"testing"
 
-	tea "github.com/charmbracelet/bubbletea"
+	tea "charm.land/bubbletea/v2"
 )
 
 func TestViewRendersLabel(t *testing.T) {
 	m := newModel()
 	m.width, m.height = 100, 30
-	m.refresh()
 	if m.image == nil {
 		t.Fatalf("no preview: %s", m.previewErr)
 	}
 	view := m.View()
-	for _, want := range []string{"PRINTWIRE", "50 × 30", "копий 1", "▀"} {
-		if !strings.Contains(view, want) {
+	for _, want := range []string{"PRINTWIRE", "Go TUI " + version, "50 × 30", "копий 1"} {
+		if !strings.Contains(view.Content, want) {
 			t.Fatalf("view misses %q", want)
 		}
+	}
+	if len(view.Images) != 1 {
+		t.Fatalf("images = %d, want 1", len(view.Images))
+	}
+	img := view.Images[0]
+	if img.X != 0 || img.Y != 7 || img.Width != 100 || img.Height != m.previewRows() {
+		t.Fatalf("image box = %d,%d %dx%d", img.X, img.Y, img.Width, img.Height)
 	}
 }
 
@@ -31,37 +36,32 @@ func TestViewReportsBadLabel(t *testing.T) {
 	if m.previewErr == "" {
 		t.Fatal("expected a render error")
 	}
-	if !strings.Contains(m.View(), "!") {
-		t.Fatal("view does not show the error")
+	if view := m.View(); !strings.Contains(view.Content, "!") || len(view.Images) != 0 {
+		t.Fatal("view does not show the error without an image")
 	}
 }
 
-func TestHalfblocksFits(t *testing.T) {
-	img := image.NewGray(image.Rect(0, 0, 384, 240))
-	out := halfblocks(img, 40, 10)
-	lines := strings.Split(strings.TrimSuffix(out, "\n"), "\n")
-	if len(lines) != 10 {
-		t.Fatalf("lines = %d, want 10", len(lines))
+func TestHalfblocksModeShowsHint(t *testing.T) {
+	m := newModel()
+	m.width, m.height = 100, 30
+	m.protocol = tea.ImageProtocolHalfBlocks
+	v := m.View()
+	if len(v.Images) != 0 {
+		t.Fatal("halfblocks fallback still draws an image")
 	}
-	if got := strings.Count(out, "▀"); got != 32*10 {
-		t.Fatalf("cells = %d, want 320", got)
-	}
-}
-
-func TestHalfblocksTooSmall(t *testing.T) {
-	if got := halfblocks(image.NewGray(image.Rect(0, 0, 384, 240)), 0, 5); got != "" {
-		t.Fatalf("got %q for zero width", got)
+	if !strings.Contains(v.Content, "Ctrl+V") {
+		t.Fatal("no PNG hint in fallback")
 	}
 }
 
 func TestCopiesWrap(t *testing.T) {
 	m := newModel()
-	next, _ := m.Update(tea.KeyMsg{Type: tea.KeyF4})
+	next, _ := m.Update(tea.KeyPressMsg{Code: tea.KeyF4})
 	m = next.(model)
 	if m.copies != maxCopies {
 		t.Fatalf("F4 from 1 gives %d, want %d", m.copies, maxCopies)
 	}
-	next, _ = m.Update(tea.KeyMsg{Type: tea.KeyF3})
+	next, _ = m.Update(tea.KeyPressMsg{Code: tea.KeyF3})
 	m = next.(model)
 	if m.copies != 1 {
 		t.Fatalf("F3 from %d gives %d, want 1", maxCopies, m.copies)

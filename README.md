@@ -65,9 +65,11 @@ go run ./cmd/tui
 
 `Tab`/`Shift+Tab` — fields, `F2` — label size, `F3`/`F4` — copies, `F5` —
 gap-label calibration, `Ctrl+P` — print, `Ctrl+S` — `labels/<serial>.png`,
-`Ctrl+Q` — quit. The preview is drawn with half blocks: it shows the
-composition, not 1:1 pixels; printing and PNG output are always at native
-resolution.
+`Ctrl+V` — open the PNG, `Ctrl+Q` — quit. The preview uses the terminal's
+graphics protocol (Kitty, Sixel or iTerm2); without one it shows a hint instead
+of a downscaled image. Force a protocol with
+`-protocol kitty|sixel|iterm2|halfblocks`. Printing and PNG output are always at
+native resolution.
 
 Build:
 

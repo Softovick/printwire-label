@@ -5,22 +5,25 @@ import (
 	"fmt"
 	"image"
 	"image/png"
-	"math"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 	"unicode"
 
-	"github.com/charmbracelet/bubbles/textinput"
-	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
+	"charm.land/bubbles/v2/textinput"
+	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 	"github.com/softovick/printwire-go/mxw01"
 	"github.com/softovick/printwire-label/label"
-	"golang.org/x/image/draw"
 )
 
 const maxCopies = 20
+
+// forceHalfblocks keeps the half-block preview when the user asks for it.
+var forceHalfblocks bool
 
 var papers = []struct {
 	title string
@@ -62,44 +65,50 @@ type model struct {
 	copies     int
 	width      int
 	height     int
-	preview    string
 	image      *image.Gray
 	previewErr string
 	status     string
 	statusErr  bool
 	printing   bool
 	signature  string
+	protocol   tea.ImageProtocol
 }
 
 func newModel() model {
 	m := model{copies: 1, status: "Готово"}
+	styles := textinput.DefaultDarkStyles()
+	styles.Focused.Prompt = focusStyle
+	styles.Blurred.Prompt = dimStyle
 	for _, spec := range fieldSpecs {
 		in := textinput.New()
 		in.Prompt = spec.prompt
 		in.Placeholder = spec.placeholder
 		in.CharLimit = spec.limit
-		in.PromptStyle = dimStyle
+		in.SetStyles(styles)
 		m.inputs = append(m.inputs, in)
 	}
 	m.inputs[0].SetValue("Мини-принтер MXW01")
 	m.inputs[1].SetValue("BLE 5.0 · 203 dpi;48 мм · USB-C")
 	m.inputs[2].SetValue("MXW01-2026-0001")
-	m.inputs[0].PromptStyle = focusStyle
 	m.inputs[0].Focus()
+	m.refresh()
 	return m
 }
 
-func (m model) Init() tea.Cmd { return textinput.Blink }
+func (m model) Init() tea.Cmd {
+	return tea.Batch(textinput.Blink, tea.RequestImageSupport)
+}
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		for i := range m.inputs {
-			m.inputs[i].Width = max(10, msg.Width-lipgloss.Width(fieldSpecs[i].prompt)-1)
+			m.inputs[i].SetWidth(max(10, msg.Width-lipgloss.Width(fieldSpecs[i].prompt)-1))
 		}
-		m.signature = ""
-		m.refresh()
+		return m, nil
+	case tea.ImageSupportMsg:
+		m.protocol = msg.Protocol
 		return m, nil
 	case printMsg:
 		m.printing = false
@@ -108,7 +117,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = msg.err.Error()
 		}
 		return m, nil
-	case tea.KeyMsg:
+	case tea.KeyPressMsg:
 		switch msg.String() {
 		case "ctrl+c", "ctrl+q":
 			return m, tea.Quit
@@ -136,6 +145,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m.print()
 		case "ctrl+s":
 			return m.savePNG()
+		case "ctrl+v":
+			return m.openPNG()
 		}
 	}
 	var cmd tea.Cmd
@@ -146,13 +157,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 func (m *model) refocus() {
 	m.inputs[m.focus].Blur()
-	for i := range m.inputs {
-		if i == m.focus {
-			m.inputs[i].PromptStyle = focusStyle
-		} else {
-			m.inputs[i].PromptStyle = dimStyle
-		}
-	}
 	m.inputs[m.focus].Focus()
 }
 
@@ -174,27 +178,24 @@ func (m *model) refresh() {
 	if err != nil {
 		m.image = nil
 		m.previewErr = err.Error()
-		m.preview = ""
 		return
 	}
 	img, err := label.Render(d, paper)
 	if err != nil {
 		m.image = nil
 		m.previewErr = err.Error()
-		m.preview = ""
 		return
 	}
 	m.image = img
 	m.previewErr = ""
-	m.preview = halfblocks(img, m.width, m.previewRows())
 }
 
 func (m model) signatureValue() string {
-	parts := make([]string, 0, len(m.inputs)+3)
+	parts := make([]string, 0, len(m.inputs)+1)
 	for _, in := range m.inputs {
 		parts = append(parts, in.Value())
 	}
-	parts = append(parts, papers[m.paper].paper.Name, fmt.Sprint(m.width), fmt.Sprint(m.height))
+	parts = append(parts, papers[m.paper].paper.Name)
 	return strings.Join(parts, "\x00")
 }
 
@@ -202,32 +203,57 @@ func (m model) previewRows() int {
 	return max(2, m.height-9)
 }
 
-func (m model) View() string {
+func (m model) View() tea.View {
 	var b strings.Builder
 	b.WriteString(titleStyle.Render("PRINTWIRE"))
-	b.WriteString(dimStyle.Render(" · MXW01 · Go TUI"))
+	b.WriteString(dimStyle.Render(" · MXW01 · Go TUI " + version))
 	b.WriteString("\n")
 	for i := range m.inputs {
 		b.WriteString(m.inputs[i].View())
 		b.WriteString("\n")
 	}
-	fmt.Fprintf(&b, "%s · копий %d · %s\n",
+	protocol := m.protocol.String()
+	if m.protocol == tea.ImageProtocolAuto {
+		protocol = "поиск…"
+	}
+	fmt.Fprintf(&b, "%s · копий %d · графика: %s\n",
 		dimStyle.Render(papers[m.paper].title),
 		m.copies,
-		dimStyle.Render("превью блоками"),
+		protocol,
 	)
-	if m.previewErr != "" {
+
+	rows := m.previewRows()
+	switch {
+	case m.previewErr != "":
 		b.WriteString(errorStyle.Render("! "+m.previewErr) + "\n")
-	} else {
-		b.WriteString(m.preview)
+		b.WriteString(strings.Repeat("\n", rows-1))
+	case m.protocol == tea.ImageProtocolHalfBlocks && !forceHalfblocks:
+		b.WriteString(dimStyle.Render("Терминал не поддерживает графику. Ctrl+V — открыть PNG 1:1.") + "\n")
+		b.WriteString(strings.Repeat("\n", rows-1))
+	default:
+		b.WriteString(strings.Repeat("\n", rows))
 	}
+
 	status := m.status
 	if m.statusErr {
 		status = errorStyle.Render(status)
 	}
 	b.WriteString(status + "\n")
-	b.WriteString(dimStyle.Render("Tab поле · F2 размер · F3/F4 копии · F5 калибровка · Ctrl+P печать · Ctrl+S PNG · Ctrl+Q выход"))
-	return b.String()
+	b.WriteString(dimStyle.Render("Tab · F2 размер · F3/4 копии · F5 калибровка · ^P печать · ^S PNG · ^V просмотр · ^Q выход"))
+
+	v := tea.NewView(b.String())
+	v.AltScreen = true
+	if m.image != nil && m.width > 0 && (m.protocol != tea.ImageProtocolHalfBlocks || forceHalfblocks) {
+		v.Images = []tea.Image{{
+			Image:  m.image,
+			X:      0,
+			Y:      7,
+			Width:  m.width,
+			Height: rows,
+			Fit:    tea.FitContain,
+		}}
+	}
+	return v
 }
 
 func (m model) print() (tea.Model, tea.Cmd) {
@@ -297,31 +323,59 @@ func (m model) calibrate() (tea.Model, tea.Cmd) {
 }
 
 func (m model) savePNG() (tea.Model, tea.Cmd) {
-	if m.image == nil {
-		m.status, m.statusErr = "Макет с ошибкой: PNG не сохранён", true
-		return m, nil
+	path, err := m.writePNG()
+	m.status, m.statusErr = "PNG: "+path, err != nil
+	if err != nil {
+		m.status = err.Error()
 	}
-	if err := os.MkdirAll("labels", 0o755); err != nil {
-		m.status, m.statusErr = err.Error(), true
-		return m, nil
-	}
-	name := fileStem(m.inputs[2].Value()) + ".png"
-	path := filepath.Join("labels", name)
-	f, err := os.Create(path)
+	return m, nil
+}
+
+func (m model) openPNG() (tea.Model, tea.Cmd) {
+	path, err := m.writePNG()
 	if err != nil {
 		m.status, m.statusErr = err.Error(), true
 		return m, nil
+	}
+	if err := openPath(path).Start(); err != nil {
+		m.status, m.statusErr = err.Error(), true
+		return m, nil
+	}
+	m.status, m.statusErr = "Открыт: "+path, false
+	return m, nil
+}
+
+func (m model) writePNG() (string, error) {
+	if m.image == nil {
+		return "", fmt.Errorf("макет с ошибкой: PNG не сохранён")
+	}
+	if err := os.MkdirAll("labels", 0o755); err != nil {
+		return "", err
+	}
+	path := filepath.Join("labels", fileStem(m.inputs[2].Value())+".png")
+	f, err := os.Create(path)
+	if err != nil {
+		return "", err
 	}
 	err = png.Encode(f, m.image)
 	if closeErr := f.Close(); err == nil {
 		err = closeErr
 	}
 	if err != nil {
-		m.status, m.statusErr = err.Error(), true
-		return m, nil
+		return "", err
 	}
-	m.status, m.statusErr = "PNG: "+path, false
-	return m, nil
+	return path, nil
+}
+
+func openPath(path string) *exec.Cmd {
+	switch runtime.GOOS {
+	case "windows":
+		return exec.Command("rundll32", "url.dll,FileProtocolHandler", path)
+	case "darwin":
+		return exec.Command("open", path)
+	default:
+		return exec.Command("xdg-open", path)
+	}
 }
 
 func fileStem(serial string) string {
@@ -342,58 +396,41 @@ func fileStem(serial string) string {
 	return s
 }
 
-// halfblocks draws a grayscale image with two pixels per terminal cell.
-func halfblocks(img *image.Gray, cols, rows int) string {
-	if cols <= 0 || rows <= 0 || img == nil {
-		return ""
-	}
-	w, h := img.Bounds().Dx(), img.Bounds().Dy()
-	scale := math.Min(float64(cols)/float64(w), float64(rows*2)/float64(h))
-	if scale > 1 {
-		scale = 1
-	}
-	tw := max(1, int(math.Round(float64(w)*scale)))
-	th := max(2, int(math.Round(float64(h)*scale)))
-	if th%2 != 0 {
-		th--
-	}
-	dst := image.NewGray(image.Rect(0, 0, tw, th))
-	draw.ApproxBiLinear.Scale(dst, dst.Bounds(), img, img.Bounds(), draw.Src, nil)
-
-	padX := (cols - tw) / 2
-	padY := (rows - th/2) / 2
-	var b strings.Builder
-	for range padY {
-		b.WriteString("\n")
-	}
-	for y := 0; y+1 < th; y += 2 {
-		b.WriteString(strings.Repeat(" ", padX))
-		for x := range tw {
-			fmt.Fprintf(&b, "\x1b[38;5;%dm\x1b[48;5;%dm▀", ansiGray(dst.GrayAt(x, y).Y), ansiGray(dst.GrayAt(x, y+1).Y))
-		}
-		b.WriteString("\x1b[0m\n")
-	}
-	for lines := padY + th/2; lines < rows; lines++ {
-		b.WriteString("\n")
-	}
-	return b.String()
-}
-
-func ansiGray(v uint8) int {
-	return 232 + int(v)*23/255
-}
-
 var version = "dev"
 
 func main() {
 	showVersion := flag.Bool("version", false, "print version and exit")
+	protocol := flag.String("protocol", "auto", "image protocol: auto, kitty, sixel, iterm2, halfblocks")
 	flag.Parse()
 	if *showVersion {
 		fmt.Println("printwire-label-tui", version)
 		return
 	}
-	if _, err := tea.NewProgram(newModel(), tea.WithAltScreen()).Run(); err != nil {
+	forceHalfblocks = strings.EqualFold(*protocol, "halfblocks")
+	proto, err := imageProtocol(*protocol)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(2)
+	}
+	if _, err := tea.NewProgram(newModel(), tea.WithImageProtocol(proto)).Run(); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		os.Exit(1)
+	}
+}
+
+func imageProtocol(name string) (tea.ImageProtocol, error) {
+	switch strings.ToLower(name) {
+	case "", "auto":
+		return tea.ImageProtocolAuto, nil
+	case "kitty":
+		return tea.ImageProtocolKitty, nil
+	case "sixel":
+		return tea.ImageProtocolSixel, nil
+	case "iterm2":
+		return tea.ImageProtocolITerm2, nil
+	case "halfblocks":
+		return tea.ImageProtocolHalfBlocks, nil
+	default:
+		return 0, fmt.Errorf("unknown protocol %q", name)
 	}
 }
