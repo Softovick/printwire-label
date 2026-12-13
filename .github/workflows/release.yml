@@ -38,8 +38,8 @@ jobs:
           mkdir -p bin
           suffix=""
           if [ "${{ runner.os }}" = "Windows" ]; then suffix=".exe"; fi
-          go build -trimpath -ldflags="-s -w" -o "bin/printwire-label$suffix" .
-          go build -trimpath -ldflags="-s -w" -o "bin/printwire-label-tui$suffix" ./cmd/tui
+          go build -trimpath -ldflags="-s -w -X main.version=${{ github.ref_name }}" -o "bin/printwire-label$suffix" .
+          go build -trimpath -ldflags="-s -w -X main.version=${{ github.ref_name }}" -o "bin/printwire-label-tui$suffix" ./cmd/tui
       - name: Package (Unix)
         if: runner.os != 'Windows'
         shell: bash

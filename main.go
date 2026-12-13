@@ -41,10 +41,17 @@ type printResponse struct {
 	Temperature int    `json:"temperature"`
 }
 
+var version = "dev"
+
 func main() {
 	listen := flag.String("listen", "127.0.0.1:8765", "HTTP listen address")
 	noOpen := flag.Bool("no-open", false, "do not open the browser")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Println("printwire-label", version)
+		return
+	}
 
 	ln, err := net.Listen("tcp", *listen)
 	if err != nil {

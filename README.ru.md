@@ -53,6 +53,7 @@ go build -trimpath -o printwire-label .
 ```text
 -listen 127.0.0.1:8765  адрес локального HTTP-сервера
 -no-open                не открывать браузер
+-version                вывести версию и выйти
 ```
 
 ## TUI

@@ -46,6 +46,7 @@ Flags:
 ```text
 -listen 127.0.0.1:8765  local HTTP listen address
 -no-open                do not open the browser
+-version                print version and exit
 ```
 
 Build:
