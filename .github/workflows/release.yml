@@ -1,0 +1,80 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            target: linux-amd64
+          - os: ubuntu-24.04-arm
+            target: linux-arm64
+          - os: windows-latest
+            target: windows-amd64
+          - os: macos-15-intel
+            target: darwin-amd64
+          - os: macos-15
+            target: darwin-arm64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Build
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p bin
+          suffix=""
+          if [ "${{ runner.os }}" = "Windows" ]; then suffix=".exe"; fi
+          go build -trimpath -ldflags="-s -w" -o "bin/printwire-label$suffix" .
+          go build -trimpath -ldflags="-s -w" -o "bin/printwire-label-tui$suffix" ./cmd/tui
+      - name: Package (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          staging="$RUNNER_TEMP/staging/${{ matrix.target }}"
+          mkdir -p "$staging" dist
+          cp bin/printwire-label bin/printwire-label-tui README.md README.ru.md LICENSE "$staging/"
+          tar -czf "dist/printwire-label-${{ github.ref_name }}-${{ matrix.target }}.tar.gz" -C "$staging" .
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $staging = Join-Path $env:RUNNER_TEMP "staging/${{ matrix.target }}"
+          New-Item -ItemType Directory -Force -Path $staging, dist | Out-Null
+          Copy-Item "bin/printwire-label.exe", "bin/printwire-label-tui.exe", README.md, README.ru.md, LICENSE -Destination $staging
+          Compress-Archive -Path "$staging/*" -DestinationPath "dist/printwire-label-${{ github.ref_name }}-${{ matrix.target }}.zip"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: printwire-label-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Generate checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          generate_release_notes: true

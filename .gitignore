@@ -1,0 +1,11 @@
+.tmp-label.exe
+.preview-*.png
+/printwire-label
+/printwire-label.exe
+.DS_Store
+/printwire-label-tui
+/printwire-label-tui.exe
+/.tmp-tui.exe
+/labels/
+/bin/
+/dist/
